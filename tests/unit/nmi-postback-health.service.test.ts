@@ -32,6 +32,10 @@ describe('NMI payment outcome investigation health', () => {
   it('ignores unsigned notifications and gateway-wide batch events', () => {
     expect(unresolvedNmiPostbacks([{...log,signature_verified:false},{...log,event_type:'settlement.batch.complete'}],[],now).rows).toEqual([]);
   });
+  it('does not alert on a verified failure superseded by a later approved payment', () => {
+    expect(unresolvedNmiPostbacks([{...log,event_type:'transaction.sale.failure',
+      action:'ignored_superseded_failure',verification_status:'verified'}],[],now).rows).toEqual([]);
+  });
   it('flags a stalled intake after a grace period without alerting during normal processing', () => {
     const receiving={...log,action:'received',verification_status:'pending',created_at:'2026-12-07T11:59:00Z'};
     expect(unresolvedNmiPostbacks([receiving],[],now).rows).toEqual([]);

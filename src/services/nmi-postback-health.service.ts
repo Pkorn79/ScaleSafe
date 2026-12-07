@@ -19,7 +19,7 @@ export function unresolvedNmiPostbacks(logs: any[], payments: any[], now = Date.
       || /error|unmatched|inconsistent|payment_event_missing/.test(action);
     const received = Date.parse(log.created_at);
     if (!Number.isFinite(received) || (!failed && now - received < 15 * 60_000)) continue;
-    if (action === 'ignored_non_recurring_event') continue;
+    if (action === 'ignored_non_recurring_event' || action === 'ignored_superseded_failure') continue;
     const old = unresolved.get(log.transaction_id);
     if (!old || received < Date.parse(old.firstSeen)) {
       unresolved.set(log.transaction_id, { transactionId: log.transaction_id, firstSeen: log.created_at });

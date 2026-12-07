@@ -1491,7 +1491,7 @@ async function processTransactionEvent(
 
   await updateDiagnosticLog(logId, {
     action: failed.paymentEventId ? 'processed_failure' : 'processed_failure_payment_event_missing',
-    verification_status: eventType === TRANSACTION_UNKNOWN ? 'unknown' : 'skipped',
+    verification_status: 'verified',
     error_message: failed.paymentEventId ? (getResponseText(effectivePayload) || `NMI event: ${eventType}`) : 'Failed payment handler did not return a payment_event id',
     payment_event_id: failed.paymentEventId,
   });

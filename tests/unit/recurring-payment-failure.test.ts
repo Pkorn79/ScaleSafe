@@ -100,6 +100,19 @@ describe('handleRecurringPaymentFailure dunning initiation (#6)', () => {
     expect(mockInitiateDunning).not.toHaveBeenCalled();
   });
 
+  test.each(['duplicate', 'race'])('live replay of a historical failure preserves suppression: %s', async (mode) => {
+    const row = {data:{id:'pe_history',dunning_status:null,source:'nmi_history_sync'},error:null};
+    if (mode === 'duplicate') existingFailureResult = row;
+    else {
+      insertResult = {data:null,error:{code:'23505',message:'duplicate'}};
+      duplicateAfterInsertResult = row;
+    }
+    const result = await handleRecurringPaymentFailure({enrollment,processorType:'nmi',
+      transactionId:'tx_history',amountCents:40000,errorMessage:'declined',source:'nmi_webhook_event'});
+    expect(result).toEqual({paymentEventId:'pe_history',duplicate:true});
+    expect(mockInitiateDunning).not.toHaveBeenCalled();
+  });
+
   test('repairs a duplicate failed-payment row whose dunning setup never completed', async () => {
     existingFailureResult = { data: { id: 'pe_incomplete', dunning_status: null }, error: null };
 

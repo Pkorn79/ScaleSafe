@@ -358,7 +358,7 @@ export async function handleRecurringPaymentFailure(params: RecurringFailurePara
   if (transactionId) {
     let existingFailureQuery = supabase
       .from('payment_events')
-      .select('id, dunning_status')
+      .select('id, dunning_status, source')
       .eq('merchant_id', enr.merchant_id)
       .eq('location_id', enr.location_id)
       .eq('processor', processorType)
@@ -373,7 +373,7 @@ export async function handleRecurringPaymentFailure(params: RecurringFailurePara
         { enrollmentId: enr.id, transactionId, source },
         'Recurring failure already recorded for this processor object - not duplicating dunning',
       );
-      if (!suppressDunning && !existingFailure.dunning_status) {
+      if (!suppressDunning && existingFailure.source !== 'nmi_history_sync' && !existingFailure.dunning_status) {
         await paymentLifecycleService.initiateDunning({
           merchantId: enr.merchant_id,
           locationId: enr.location_id,
@@ -427,7 +427,7 @@ export async function handleRecurringPaymentFailure(params: RecurringFailurePara
     if (failedInsertError.code === '23505' && transactionId) {
       let duplicateQuery = supabase
         .from('payment_events')
-        .select('id, dunning_status')
+        .select('id, dunning_status, source')
         .eq('merchant_id', enr.merchant_id)
         .eq('location_id', enr.location_id)
         .eq('processor', processorType)
@@ -438,7 +438,7 @@ export async function handleRecurringPaymentFailure(params: RecurringFailurePara
       const { data: duplicate, error: duplicateError } = await duplicateQuery.maybeSingle();
       if (duplicateError) throw duplicateError;
       if (duplicate) {
-        if (!suppressDunning && !duplicate.dunning_status) {
+        if (!suppressDunning && duplicate.source !== 'nmi_history_sync' && !duplicate.dunning_status) {
           await paymentLifecycleService.initiateDunning({
             merchantId: enr.merchant_id,
             locationId: enr.location_id,

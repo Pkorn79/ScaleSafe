@@ -32,6 +32,8 @@ export const nmiRecurringRepairService = {
       .from('enrollments')
       .select('id, merchant_id, location_id, contact_id, offer_id, program_name_snapshot, payments_made, payments_total, payment_type, processor_subscription_id, processor_config_id, processor_type, billing_completed_at')
       .eq('location_id', params.locationId)
+      .eq('merchant_id', params.merchantId)
+      .eq('processor_type', 'nmi')
       .eq('processor_subscription_id', subscriptionId)
       .single();
 
@@ -42,15 +44,18 @@ export const nmiRecurringRepairService = {
       throw new Error('Enrollment has no immutable NMI processor configuration binding');
     }
 
-    const { data: existing } = await supabase
+    const { data: existing, error: existingError } = await supabase
       .from('payment_events')
       .select('id')
       .eq('location_id', params.locationId)
+      .eq('merchant_id', params.merchantId)
       .eq('processor', 'nmi')
       .eq('processor_config_id', enrollment.processor_config_id)
       .eq('processor_transaction_id', transactionId)
       .limit(1)
       .maybeSingle();
+
+    if (existingError) throw existingError;
 
     if (existing?.id) {
       return {
@@ -72,6 +77,7 @@ export const nmiRecurringRepairService = {
         .from('offers_mirror')
         .select('offer_name, installment_frequency')
         .eq('id', enrollment.offer_id)
+        .eq('location_id', params.locationId)
         .single();
       offerName = offer?.offer_name || '';
       installmentFrequency = offer?.installment_frequency || 'monthly';
@@ -83,7 +89,9 @@ export const nmiRecurringRepairService = {
       nmi_processor_id: null,
     });
     const processor = createProcessorClient(config);
-    const verification = await processor.verifyTransaction(transactionId);
+    const verification = await processor.verifyTransaction(transactionId, {
+      subscriptionId, source: 'recurring', action: 'sale',
+    });
     const approved = verification.status === 'settled'
       || (verification.status === 'pending'
         && String(verification.providerStatus || '').toLowerCase() === 'pendingsettlement');
@@ -91,7 +99,10 @@ export const nmiRecurringRepairService = {
       || verification.actionSucceeded !== true
       || !approved
       || verification.amount <= 0
-      || (verification.processorId && verification.processorId !== config.nmi_processor_id)
+      || verification.transactionId !== transactionId
+      || (config.nmi_processor_id && verification.processorId !== config.nmi_processor_id)
+      || (verification.source && verification.source.toLowerCase() !== 'recurring')
+      || (verification.action && verification.action.toLowerCase() !== 'sale')
       || (verification.subscriptionId && verification.subscriptionId !== subscriptionId)) {
       throw new Error(`NMI transaction ${transactionId} could not be verified`);
     }
@@ -103,12 +114,12 @@ export const nmiRecurringRepairService = {
       amountCents: verification.amount,
       offerName,
       installmentFrequency,
-      source: 'nmi_repair',
+      source: 'nmi_history_sync',
       processorConfigId: config.id,
       rawPayload: {
         nmi_transaction_id: transactionId,
         nmi_subscription_id: subscriptionId,
-        nmi_processor_id: config.nmi_processor_id || null,
+        nmi_processor_id: verification.processorId || config.nmi_processor_id || null,
         nmi_processor_config_id: config.id,
         nmi_provider_status: verification.providerStatus || null,
         nmi_occurred_at: verification.occurredAt || null,

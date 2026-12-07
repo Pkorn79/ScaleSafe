@@ -23,8 +23,10 @@ and the subscription-filtered query were verified separately.
 - Distinguish received/rejected postbacks from missing postbacks. Preserve old
   rejection logs while recognizing later matching ledger outcomes.
 - History-imported failures never start dunning or send customer messages,
-  including duplicate/race paths. Successful history imports already suppressed
+  including later live webhook duplicate/race paths. Successful history imports already suppressed
   receipts. No money-moving API behavior is added.
+- Manual reconciliation uses exact subscription/source/action query filters,
+  preserves optional processor pins and performs accounting-only history imports.
 - Remove nonexistent merchants.email from recurring receipt identity lookup.
 - Add merchant.recurring_postback health observation for signed unapplied
   payments. Deduplicate by transaction, preserve oldest observation on retries,
@@ -40,7 +42,7 @@ service API during recovery. No schema replay, permission changes, or migrations
 
 ## Verification and limits
 
-The clean release candidate passed 228 suites / 2,106 tests and TypeScript checks.
+The final clean release candidate passed 229 suites / 2,120 tests and TypeScript checks.
 The working checkout also passed 229 suites / 2,112 tests before final additions;
 it contains a separate unfinished alert test suite excluded from this release.
 The initial restricted run failed HTTP tests with EACCES; it was not a product failure. Targeted
