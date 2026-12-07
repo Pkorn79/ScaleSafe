@@ -604,6 +604,21 @@ describe('NmiClient', () => {
   });
 
   describe('verifyTransaction', () => {
+    it.each([true, false])('parses the observed gateway response shape, approved=%s, without a subscription field', async approved => {
+      mockedAxios.post.mockResolvedValueOnce({data:`<nm_response><transaction>
+        <transaction_id>TEST_RECURRING</transaction_id><condition>${approved?'complete':'failed'}</condition>
+        <processor_id>tsysemv1</processor_id>
+        ${approved?'<action><action_type>settle</action_type><source>internal</source><success>1</success><amount>10.00</amount></action>':''}
+        <action><action_type>sale</action_type><source>recurring</source><success>${approved?'1':'0'}</success>
+        <amount>10.00</amount><date>20261201100509</date><response_code>${approved?'100':'253'}</response_code></action>
+        </transaction></nm_response>`});
+      await expect(client.verifyTransaction('TEST_RECURRING',{subscriptionId:'COMPLETED_OR_DELETED',source:'recurring',action:'sale'}))
+        .resolves.toMatchObject({success:true,processorId:'tsysemv1',source:'recurring',action:'sale',
+          actionSucceeded:approved,status:approved?'settled':'failed',amount:1000,occurredAt:'20261201100509'});
+      const params=new URLSearchParams(mockedAxios.post.mock.calls[0][1] as string);
+      expect(params.get('subscription_id')).toBe('COMPLETED_OR_DELETED');
+      expect(params.has('processor_id')).toBe(false);
+    });
     it('queries and returns the exact tenant-bound recurring sale facts', async () => {
       mockedAxios.post.mockImplementation(async (url: string) => ({
         data: `<?xml version="1.0" encoding="UTF-8"?>

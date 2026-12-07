@@ -41,7 +41,7 @@ jest.mock('../../src/services/whop.service', () => ({
   },
 }));
 
-import { issueRefund } from '../../src/controllers/payment-management.controller';
+import { issueRefund, getNmiWebhookTrace } from '../../src/controllers/payment-management.controller';
 
 // Chainable Supabase query stub: every builder method returns the same object,
 // which is both awaitable (for `await supabase.from(...).eq(...)`) and exposes
@@ -54,6 +54,7 @@ function query(result: { data: any; error?: any }) {
   c.is = jest.fn(() => c);
   c.in = jest.fn(() => c);
   c.limit = jest.fn(() => c);
+  c.order = jest.fn(() => c);
   c.insert = jest.fn(() => c);
   c.update = jest.fn(() => c);
   c.single = jest.fn(() => Promise.resolve(res));
@@ -96,6 +97,36 @@ beforeEach(() => {
   mockResolveProcessor.mockResolvedValue({ config: { processor_type: 'nmi' } });
   mockNotifyRefundProcessed.mockResolvedValue(undefined);
   mockWhopRefundPayment.mockResolvedValue({ success: true, status: 'refunded', raw: { id: 'pay_123', substatus: 'refunded' } });
+});
+
+describe('getNmiWebhookTrace', () => {
+  it('finds enrollment-bound logs without a subscription field and derives remaining payments', async () => {
+    const log = {id:'log-1',enrollment_id:'enr-1',processor_subscription_id:null};
+    const chains = [query({data:[log]}), query({data:[{payment_number:3,payments_total:3}]}),
+      query({data:[]}), query({data:[]})];
+    chains.forEach(chain=>mockFrom.mockReturnValueOnce(chain));
+    const res = mockRes();
+    await getNmiWebhookTrace({query:{enrollmentId:'enr-1',subscriptionId:'sub-1'}} as any,res,next);
+    expect(res.json).toHaveBeenCalledWith(expect.objectContaining({logs:[log],
+      payments:[expect.objectContaining({payments_remaining:0})]}));
+    for (const chain of chains) expect(chain.eq).toHaveBeenCalledWith('location_id','loc-1');
+    for (const chain of chains.slice(0,2)) {
+      expect(chain.eq).toHaveBeenCalledWith('enrollment_id','enr-1');
+      expect(chain.eq).not.toHaveBeenCalledWith('processor_subscription_id','sub-1');
+    }
+    expect(chains[1].select.mock.calls[0][0]).not.toContain('payments_remaining');
+    expect(mockCreateProcessorClient).not.toHaveBeenCalled();
+  });
+
+  it('retains the subscription filter when no enrollment was selected', async () => {
+    const chains = Array.from({length:4},()=>query({data:[]}));
+    chains.forEach(chain=>mockFrom.mockReturnValueOnce(chain));
+    await getNmiWebhookTrace({query:{subscriptionId:'sub-1'}} as any,mockRes(),next);
+    for (const chain of chains.slice(0,3)) {
+      expect(chain.eq).toHaveBeenCalledWith('location_id','loc-1');
+      expect(chain.eq).toHaveBeenCalledWith('processor_subscription_id','sub-1');
+    }
+  });
 });
 
 describe('issueRefund', () => {

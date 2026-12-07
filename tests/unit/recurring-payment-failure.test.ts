@@ -89,6 +89,17 @@ describe('handleRecurringPaymentFailure dunning initiation (#6)', () => {
     expect(mockInitiateDunning).toHaveBeenCalledWith(expect.objectContaining({ paymentEventId: 'pe_fail' }));
   });
 
+  test.each(['new', 'duplicate', 'race'])('historical failure %s never starts collection or customer messages', async (mode) => {
+    if (mode === 'duplicate') existingFailureResult = { data: { id: 'pe_old', dunning_status: null }, error: null };
+    if (mode === 'race') {
+      insertResult = { data: null, error: { code: '23505', message: 'duplicate' } };
+      duplicateAfterInsertResult = { data: { id: 'pe_old', dunning_status: null }, error: null };
+    }
+    await handleRecurringPaymentFailure({ enrollment, processorType: 'nmi', transactionId: 'tx_history',
+      amountCents: 40000, errorMessage: 'Pick up card - SF', source: 'nmi_history_sync' });
+    expect(mockInitiateDunning).not.toHaveBeenCalled();
+  });
+
   test('repairs a duplicate failed-payment row whose dunning setup never completed', async () => {
     existingFailureResult = { data: { id: 'pe_incomplete', dunning_status: null }, error: null };
 

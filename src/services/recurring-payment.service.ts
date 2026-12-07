@@ -90,13 +90,13 @@ async function getMerchantWorkflowIdentity(merchantId: string, locationId: strin
   try {
     const { data } = await getSupabase()
       .from('merchants')
-      .select('business_name, dba_name, support_email, email')
+      .select('business_name, dba_name, support_email')
       .eq('id', merchantId)
       .eq('location_id', locationId)
       .single();
     return {
       businessName: data?.dba_name || data?.business_name || '',
-      supportEmail: data?.support_email || data?.email || '',
+      supportEmail: data?.support_email || '',
     };
   } catch {
     return { businessName: '', supportEmail: '' };
@@ -345,6 +345,8 @@ export async function handleRecurringPaymentFailure(params: RecurringFailurePara
   const { enrollment: enr, processorType, transactionId, amountCents, errorMessage, errorCode, source } = params;
   const supabase = getSupabase();
   const amountDollars = amountCents / 100;
+  // Historical repair is accounting only, never a new collection or message.
+  const suppressDunning = params.suppressDunning || source === 'nmi_history_sync';
   const processorConfigId = String(params.processorConfigId || enr.processor_config_id || '').trim();
   if (params.processorConfigId && enr.processor_config_id && params.processorConfigId !== enr.processor_config_id) {
     throw new Error(`${processorType.toUpperCase()} recurring failure processor configuration mismatch`);
@@ -371,7 +373,7 @@ export async function handleRecurringPaymentFailure(params: RecurringFailurePara
         { enrollmentId: enr.id, transactionId, source },
         'Recurring failure already recorded for this processor object - not duplicating dunning',
       );
-      if (!params.suppressDunning && !existingFailure.dunning_status) {
+      if (!suppressDunning && !existingFailure.dunning_status) {
         await paymentLifecycleService.initiateDunning({
           merchantId: enr.merchant_id,
           locationId: enr.location_id,
@@ -436,7 +438,7 @@ export async function handleRecurringPaymentFailure(params: RecurringFailurePara
       const { data: duplicate, error: duplicateError } = await duplicateQuery.maybeSingle();
       if (duplicateError) throw duplicateError;
       if (duplicate) {
-        if (!params.suppressDunning && !duplicate.dunning_status) {
+        if (!suppressDunning && !duplicate.dunning_status) {
           await paymentLifecycleService.initiateDunning({
             merchantId: enr.merchant_id,
             locationId: enr.location_id,
@@ -460,7 +462,7 @@ export async function handleRecurringPaymentFailure(params: RecurringFailurePara
     throw new Error(`Failed payment insert returned no row for enrollment ${enr.id}`);
   }
 
-  if (!params.suppressDunning) {
+  if (!suppressDunning) {
     await paymentLifecycleService.initiateDunning({
       merchantId: enr.merchant_id,
       locationId: enr.location_id,

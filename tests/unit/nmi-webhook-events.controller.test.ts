@@ -9,6 +9,11 @@ const mockHandleRecurringPaymentFailure = jest.fn();
 const mockDiagnosticCreate = jest.fn();
 const mockDiagnosticUpdate = jest.fn();
 const mockDecryptNmiWebhookSecret = jest.fn();
+const mockPostbackHealth = jest.fn().mockResolvedValue(undefined);
+
+jest.mock('../../src/services/nmi-postback-health.service', () => ({
+  nmiPostbackHealthService: { checkLocation: (...args: any[]) => mockPostbackHealth(...args) },
+}));
 
 jest.mock('../../src/clients/supabase.client', () => ({
   getSupabase: () => ({
@@ -236,6 +241,48 @@ describe('NMI official webhook events', () => {
       source: 'nmi_webhook_event',
     }));
     expect(res.status).toHaveBeenCalledWith(200);
+  });
+
+  it.each(['success', 'failure'])('accepts a verified recurring %s for an unpinned gateway returning a processor ID', async (outcome) => {
+    const transactionId = outcome === 'failure' ? 'txn_fail' : 'txn_complete';
+    const client = mockCreateProcessorClient();
+    const original = client.verifyTransaction.getMockImplementation();
+    client.verifyTransaction.mockImplementation(async (...args: any[]) => ({
+      ...await original(...args), processorId: 'tsysemv1', subscriptionId: '',
+    }));
+    const { req, res } = makeReqRes({
+      event_id: `unpinned_${outcome}`, event_type: `transaction.sale.${outcome}`,
+      event_body: { transaction_id: transactionId, processor_id: 'tsysemv1',
+        action: { source: 'recurring' }, merchant_defined_fields: { enrollment_id: enrollment.id } },
+    });
+    await handleNmiWebhookEvent(req, res);
+    expect(outcome === 'failure' ? mockHandleRecurringPaymentFailure : mockHandleRecurringPaymentSuccess)
+      .toHaveBeenCalledWith(expect.objectContaining({ transactionId, processorConfigId: 'config_1',
+        rawPayload: expect.objectContaining({ nmi_processor_id: 'tsysemv1' }) }));
+  });
+
+  it.each([
+    ['configured_processor_mismatch', 'old_processor', 'tsysemv1', 'tsysemv1'],
+    ['configured_processor_mismatch', 'tsysemv1', undefined, undefined],
+    ['event_processor_mismatch', null, 'tsysemv1', 'different_processor'],
+  ])('rejects %s without applying money state', async (reason, pin, returned, eventProcessor) => {
+    const client = mockCreateProcessorClient();
+    client.verifyTransaction.mockResolvedValue({ success: true, transactionId: 'txn_mismatch', status: 'settled',
+      amount: 33, source: 'recurring', action: 'sale', actionSucceeded: true, processorId: returned });
+    mockSupabaseFrom.mockImplementation((table: string) => {
+      if (table === 'processor_configs') return queryBuilder({ ...processorConfig, nmi_processor_id: pin });
+      if (table === 'enrollments') return queryBuilder(enrollment);
+      return queryBuilder(null);
+    });
+    const { req, res } = makeReqRes({event_id:'evt_mismatch',event_type:'transaction.sale.success',
+      event_body:{transaction_id:'txn_mismatch',processor_id:eventProcessor,subscription_id:'sub_1',action:{source:'recurring'}}});
+    await handleNmiWebhookEvent(req,res);
+    expect(mockHandleRecurringPaymentSuccess).not.toHaveBeenCalled();
+    expect(mockHandleRecurringPaymentFailure).not.toHaveBeenCalled();
+    expect(mockDiagnosticUpdate).toHaveBeenCalledWith('log_1',expect.objectContaining({
+      action:'ignored_inconsistent_provider_result',error_message:expect.stringContaining(reason as string),
+    }));
+    expect(mockPostbackHealth).toHaveBeenCalledWith('loc_1','merch_1');
   });
 
   it('accepts NMI Merchant Portal Webhook-Signature headers', async () => {

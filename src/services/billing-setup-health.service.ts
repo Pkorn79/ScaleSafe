@@ -2,6 +2,7 @@ import { getSupabase } from '../clients/supabase.client';
 import { commandCenterHealthRepository } from '../repositories/command-center-health.repository';
 import { billingSetupAlert } from '../utils/billing-setup-alert';
 import { logger } from '../utils/logger';
+import { nmiPostbackHealthService } from './nmi-postback-health.service';
 
 const CHECK = 'merchant.recurring_setup';
 const PAGE = 200;
@@ -44,6 +45,8 @@ export const billingSetupHealthService = {
       for (const merchant of data || []) {
         try { await this.checkLocation(merchant.location_id, merchant.id); }
         catch { failures++; logger.error({ locationId: merchant.location_id }, 'Recurring setup health check failed; existing alerts remain unresolved'); }
+        try { await nmiPostbackHealthService.checkLocation(merchant.location_id, merchant.id); }
+        catch { failures++; logger.error({ locationId: merchant.location_id }, 'NMI postback health check failed; existing alerts remain unresolved'); }
       }
       if ((data || []).length < PAGE) break;
     }

@@ -555,18 +555,18 @@ export async function getNmiWebhookTrace(req: Request, res: Response, next: Next
       .eq('location_id', locationId)
       .order('created_at', { ascending: false })
       .limit(limit);
-    if (subscriptionId) logsQuery = logsQuery.eq('processor_subscription_id', subscriptionId);
+    if (subscriptionId && !enrollmentId) logsQuery = logsQuery.eq('processor_subscription_id', subscriptionId);
     if (transactionId) logsQuery = logsQuery.eq('transaction_id', transactionId);
     if (enrollmentId) logsQuery = logsQuery.eq('enrollment_id', enrollmentId);
 
     let paymentsQuery: any = supabase
       .from('payment_events')
-      .select('id, created_at, contact_id, enrollment_id, event_type, processor, processor_transaction_id, processor_subscription_id, amount, currency, source, payment_number, payments_total, payments_remaining, failure_reason, raw_webhook_payload')
+      .select('id, created_at, contact_id, enrollment_id, event_type, processor, processor_transaction_id, processor_subscription_id, amount, currency, source, payment_number, payments_total, failure_reason, raw_webhook_payload')
       .eq('location_id', locationId)
       .eq('processor', 'nmi')
       .order('created_at', { ascending: false })
       .limit(limit);
-    if (subscriptionId) paymentsQuery = paymentsQuery.eq('processor_subscription_id', subscriptionId);
+    if (subscriptionId && !enrollmentId) paymentsQuery = paymentsQuery.eq('processor_subscription_id', subscriptionId);
     if (transactionId) paymentsQuery = paymentsQuery.eq('processor_transaction_id', transactionId);
     if (enrollmentId) paymentsQuery = paymentsQuery.eq('enrollment_id', enrollmentId);
 
@@ -614,6 +614,8 @@ export async function getNmiWebhookTrace(req: Request, res: Response, next: Next
 
     const safePayments = (payments || []).map((row: any) => ({
       ...row,
+      payments_remaining: row.payments_total == null || row.payment_number == null
+        ? null : Math.max(0, Number(row.payments_total) - Number(row.payment_number)),
       raw_webhook_payload: safeTracePayload(row.raw_webhook_payload),
     }));
 

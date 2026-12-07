@@ -6,6 +6,7 @@ import { handleRecurringPaymentSuccess, handleRecurringPaymentFailure } from '..
 import { phase2EnrollmentService } from '../services/phase2Enrollment.service';
 import { triggerService } from '../services/trigger.service';
 import { nmiDiagnosticLogService } from '../services/nmi-diagnostic-log.service';
+import { nmiPostbackHealthService } from '../services/nmi-postback-health.service';
 import { processorConfigService } from '../services/processor-config.service';
 import { dualPricingService } from '../services/dual-pricing.service';
 import { merchantService } from '../services/merchant.service';
@@ -1313,6 +1314,7 @@ async function processTransactionEvent(
     enrollment_id: enrollment.id,
     merchant_id: enrollment.merchant_id,
     location_id: enrollment.location_id,
+    processor_subscription_id: enrollment.processor_subscription_id || getSubscriptionId(effectivePayload) || null,
   });
 
   if ([TRANSACTION_SUCCESS, TRANSACTION_FAILURE].includes(eventType) && !transactionId) {
@@ -1381,17 +1383,27 @@ async function processTransactionEvent(
   const failedSale = verification.status === 'failed' && verification.actionSucceeded === false;
   const enrollmentSubscriptionId = String(enrollment.processor_subscription_id || '').trim();
 
-  if (!verification.success
-    || (verification.processorId && verification.processorId !== config.nmi_processor_id)
-    || (verifiedSource && verifiedSource !== 'recurring')
-    || (verifiedAction && verifiedAction !== 'sale')
-    || (verifiedSubscriptionId && enrollmentSubscriptionId && verifiedSubscriptionId !== enrollmentSubscriptionId)
-    || (eventType === TRANSACTION_SUCCESS && !approvedSale)
-    || (eventType === TRANSACTION_FAILURE && !failedSale)) {
+  // An unpinned gateway is valid: query credentials still belong to the bound
+  // configuration. Compare a configured pin only when one was actually set.
+  const configuredProcessorId = String(config.nmi_processor_id || '').trim();
+  const returnedProcessorId = String(verification.processorId || '').trim();
+  const eventProcessorId = firstString(eventBody(effectivePayload), ['processor_id', 'action.processor_id', 'processor.id']);
+  const verificationFailures = [
+    !verification.success && 'transaction_not_found',
+    verification.transactionId !== transactionId && 'transaction_id_mismatch',
+    configuredProcessorId && returnedProcessorId !== configuredProcessorId && 'configured_processor_mismatch',
+    eventProcessorId && returnedProcessorId !== eventProcessorId && 'event_processor_mismatch',
+    verifiedSource && verifiedSource !== 'recurring' && 'source_not_recurring',
+    verifiedAction && verifiedAction !== 'sale' && 'action_not_sale',
+    verifiedSubscriptionId && enrollmentSubscriptionId && verifiedSubscriptionId !== enrollmentSubscriptionId && 'subscription_mismatch',
+    eventType === TRANSACTION_SUCCESS && !approvedSale && 'approved_event_outcome_mismatch',
+    eventType === TRANSACTION_FAILURE && !failedSale && 'failed_event_outcome_mismatch',
+  ].filter(Boolean);
+  if (verificationFailures.length) {
     await updateDiagnosticLog(logId, {
       action: 'ignored_inconsistent_provider_result',
       verification_status: 'failed',
-      error_message: 'NMI query result did not confirm the signed event against its bound enrollment and processor',
+      error_message: `NMI query result did not confirm the signed event against its bound enrollment and processor: ${verificationFailures.join(', ')}`,
     });
     return;
   }
@@ -1416,7 +1428,7 @@ async function processTransactionEvent(
       rawPayload: {
         nmi_transaction_id: transactionId,
         nmi_subscription_id: getSubscriptionId(effectivePayload) || null,
-        nmi_processor_id: config.nmi_processor_id || null,
+        nmi_processor_id: returnedProcessorId || configuredProcessorId || null,
         nmi_processor_config_id: config.id,
         nmi_provider_status: verification?.providerStatus || null,
         nmi_occurred_at: verification?.occurredAt || null,
@@ -1469,7 +1481,7 @@ async function processTransactionEvent(
     rawPayload: {
       nmi_transaction_id: transactionId,
       nmi_subscription_id: getSubscriptionId(effectivePayload) || null,
-      nmi_processor_id: config.nmi_processor_id || null,
+      nmi_processor_id: returnedProcessorId || configuredProcessorId || null,
       nmi_processor_config_id: config.id,
       nmi_response_code: getResponseCode(effectivePayload) || null,
       nmi_provider_status: verification?.providerStatus || null,
@@ -1703,6 +1715,10 @@ export async function processNmiOfficialWebhookRequest(
       });
     }
 
+    if ([TRANSACTION_SUCCESS, TRANSACTION_FAILURE].includes(eventType)) {
+      try { await nmiPostbackHealthService.checkLocation(config.location_id, config.merchant_id); }
+      catch { logger.error({ locationId: config.location_id }, 'NMI postback health observation failed; hourly sweep must retry'); }
+    }
     res.status(200).json({ received: true });
   } catch (err: any) {
     logger.error({ err: err.message, stack: err.stack, processorConfigId }, 'NMI official webhook handler error');

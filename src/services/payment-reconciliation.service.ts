@@ -92,6 +92,7 @@ const OFFER_COLUMNS = 'id, offer_name, payment_type, price, installment_amount, 
 
 const NMI_LOG_COLUMNS = [
   'id',
+  'event_type',
   'location_id',
   'enrollment_id',
   'processor_subscription_id',
@@ -280,7 +281,13 @@ export const paymentReconciliationService = {
     const offerMap = await fetchOffers(locationId, enrollments, events);
     const enrollmentMap = new Map(enrollments.map((enrollment: any) => [enrollment.id, enrollment]));
     const nmiLogsBySubscription = new Map<string, any[]>();
+    const nmiLogsByEnrollment = new Map<string, any[]>();
     for (const log of nmiLogs) {
+      if (log.enrollment_id) {
+        const group = nmiLogsByEnrollment.get(log.enrollment_id) || [];
+        group.push(log);
+        nmiLogsByEnrollment.set(log.enrollment_id, group);
+      }
       if (!log.processor_subscription_id) continue;
       const group = nmiLogsBySubscription.get(log.processor_subscription_id) || [];
       group.push(log);
@@ -379,6 +386,7 @@ export const paymentReconciliationService = {
           && enrollment.processor_subscription_id
           && overdueDays > 0
           && !(nmiLogsBySubscription.get(enrollment.processor_subscription_id) || []).length
+          && !(nmiLogsByEnrollment.get(enrollment.id) || []).length
         ) {
           issues.push(issueBase(
             'nmi_postback_missing',
@@ -395,6 +403,16 @@ export const paymentReconciliationService = {
     for (const log of nmiLogs) {
       const action = String(log.action || '').toLowerCase();
       const verificationStatus = String(log.verification_status || '').toLowerCase();
+      // Keep rejection history, but do not present a reconciled transaction as
+      // still unapplied. A verified decline is a payment failure, not an intake failure.
+      const expectedOutcome = log.event_type === 'transaction.sale.success' ? 'sale'
+        : log.event_type === 'transaction.sale.failure' ? 'payment_failed' : null;
+      const applied = expectedOutcome && log.transaction_id && log.enrollment_id && events.some(event =>
+        event.processor === 'nmi'
+        && event.processor_transaction_id === log.transaction_id
+        && event.enrollment_id === log.enrollment_id
+        && event.event_type === expectedOutcome);
+      if (applied) continue;
       const problem = action.includes('ignored')
         || action.includes('error')
         || action.includes('failure')

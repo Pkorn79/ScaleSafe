@@ -305,7 +305,7 @@ export const nmiRecurringSyncService = {
             response_text: tx.responseText || null,
             matched: true,
             duplicate: false,
-            verification_status: 'failed',
+            verification_status: 'verified',
             action: failed.paymentEventId ? 'history_imported_failure' : 'history_imported_failure_payment_event_missing',
             error_message: failed.paymentEventId ? null : 'Failed payment handler did not return a payment_event id',
             payment_event_id: failed.paymentEventId,
@@ -384,7 +384,7 @@ export const nmiRecurringSyncService = {
     const offerIds = [...new Set(rows.map((row: any) => row.offer_id).filter(Boolean))];
     const subscriptionIds = [...new Set(rows.map((row: any) => row.processor_subscription_id).filter(Boolean))];
 
-    const [{ data: offers }, { data: payments }, { data: logs }] = await Promise.all([
+    const [{ data: offers }, { data: payments }, { data: subscriptionLogs }, { data: enrollmentLogs }] = await Promise.all([
       offerIds.length
         ? supabase.from('offers_mirror').select('id, offer_name').in('id', offerIds)
         : Promise.resolve({ data: [] }),
@@ -396,7 +396,13 @@ export const nmiRecurringSyncService = {
         // can collide across merchants on shared/different gateways (cross-tenant metadata leak).
         ? supabase.from('nmi_silent_post_logs').select('id, enrollment_id, processor_subscription_id, transaction_id, amount, action, verification_status, created_at').eq('location_id', locationId).in('processor_subscription_id', subscriptionIds).order('created_at', { ascending: false })
         : Promise.resolve({ data: [] }),
+      enrollmentIds.length
+        ? supabase.from('nmi_silent_post_logs').select('id, enrollment_id, processor_subscription_id, transaction_id, amount, action, verification_status, created_at').eq('location_id', locationId).in('enrollment_id', enrollmentIds).order('created_at', { ascending: false })
+        : Promise.resolve({ data: [] }),
     ]);
+    const logs = [...new Map([...(subscriptionLogs || []), ...(enrollmentLogs || [])]
+      .map(log => [log.id, log])).values()]
+      .sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)));
 
     const offerMap = new Map((offers || []).map((offer: any) => [offer.id, offer]));
     const paymentsByEnrollment = new Map<string, any[]>();
@@ -405,17 +411,11 @@ export const nmiRecurringSyncService = {
       list.push(payment);
       paymentsByEnrollment.set(payment.enrollment_id, list);
     }
-    const logsBySubscription = new Map<string, any[]>();
-    for (const log of logs || []) {
-      const list = logsBySubscription.get(log.processor_subscription_id) || [];
-      list.push(log);
-      logsBySubscription.set(log.processor_subscription_id, list);
-    }
-
     return {
       rows: rows.map((enrollment: any): NmiDiagnosticRow => {
         const lastPayment = (paymentsByEnrollment.get(enrollment.id) || [])[0] || null;
-        const lastLog = (logsBySubscription.get(enrollment.processor_subscription_id) || [])[0] || null;
+        const lastLog = logs.find(log => log.enrollment_id === enrollment.id
+          || (enrollment.processor_subscription_id && log.processor_subscription_id === enrollment.processor_subscription_id)) || null;
         const issue = issueForDiagnostic({ enrollment, lastPayment, lastLog });
         return {
           enrollmentId: enrollment.id,

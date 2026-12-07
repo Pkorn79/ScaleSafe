@@ -54,6 +54,7 @@ import { paymentReconciliationService } from '../../src/services/payment-reconci
 
 describe('paymentReconciliationService', () => {
   beforeEach(() => {
+    mockTables.nmi_silent_post_logs = [];
     mockTables.enrollments = [
       {
         id: 'enr_1',
@@ -125,6 +126,33 @@ describe('paymentReconciliationService', () => {
       paymentType: 'unknown',
       processor: 'nmi',
     }));
+  });
+
+  it('reports a received rejected event rather than a missing postback when its subscription field is absent', async () => {
+    Object.assign(mockTables.enrollments[0], { processor_type:'nmi', payment_type:'installment',
+      processor_subscription_id:'sub_1', next_billing_date:'2026-01-01', payments_total:3 });
+    mockTables.nmi_silent_post_logs = [{id:'log_1',location_id:'loc_1',enrollment_id:'enr_1',
+      processor_subscription_id:null,created_at:new Date().toISOString(),
+      action:'ignored_inconsistent_provider_result',verification_status:'failed'}];
+    const report = await paymentReconciliationService.report('loc_1');
+    expect(report.issues.some(i=>i.type==='nmi_postback_missing')).toBe(false);
+    expect(report.issues.some(i=>i.type==='nmi_silent_post_processing')).toBe(true);
+    mockTables.nmi_silent_post_logs[0].location_id='other_tenant';
+    const isolated=await paymentReconciliationService.report('loc_1');
+    expect(isolated.issues.some(i=>i.type==='nmi_postback_missing')).toBe(true);
+  });
+
+  it('clears repaired rejection issues only when the ledger has the matching outcome', async () => {
+    mockTables.nmi_silent_post_logs = [{id:'log_1',location_id:'loc_1',enrollment_id:'enr_1',
+      transaction_id:'txn_1',event_type:'transaction.sale.success',created_at:new Date().toISOString(),
+      action:'ignored_inconsistent_provider_result',verification_status:'failed'}];
+    Object.assign(mockTables.payment_events[0], {enrollment_id:'enr_1',event_type:'payment_failed',
+      created_at:new Date().toISOString()});
+    const unresolved = await paymentReconciliationService.report('loc_1');
+    expect(unresolved.issues.some(i=>i.type==='nmi_silent_post_processing')).toBe(true);
+    mockTables.payment_events[0].event_type='sale';
+    const repaired = await paymentReconciliationService.report('loc_1');
+    expect(repaired.issues.some(i=>i.type==='nmi_silent_post_processing')).toBe(false);
   });
 
   it('accepts intentional standalone payments but still flags missing clients and broken offer links', async () => {
