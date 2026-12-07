@@ -2,9 +2,17 @@ import crypto from 'crypto';
 import { Request, Response, NextFunction } from 'express';
 import { logger } from '../utils/logger';
 
-const GHL_PUBLIC_KEY = `-----BEGIN PUBLIC KEY-----
+// HighLevel rotates at 2026-12-21 07:30 UTC. Accept both during the transition;
+// retire the previous key after confirming the provider's cutover.
+// https://marketplace.gohighlevel.com/docs/webhook/WebhookIntegrationGuide/#security-verifying-webhook-authenticity
+export const GHL_PUBLIC_KEYS: readonly string[] = Object.freeze([
+  `-----BEGIN PUBLIC KEY-----
+MCowBQYDK2VwAyEAzhX2Zu2n99HuGVhwjXS13e9gkypdaI/p6YN8XLpFLOY=
+-----END PUBLIC KEY-----`,
+  `-----BEGIN PUBLIC KEY-----
 MCowBQYDK2VwAyEAi2HR1srL4o18O8BRa7gVJY7G7bupbN3H9AwJrHCDiOg=
------END PUBLIC KEY-----`;
+-----END PUBLIC KEY-----`,
+]);
 
 const LEGACY_PUBLIC_KEY = `-----BEGIN PUBLIC KEY-----
 MIICIjANBgkqhkiG9w0BAQEFAAOCAg8AMIICCgKCAgEAokvo/r9tVgcfZ5DysOSC
@@ -58,12 +66,17 @@ export function verifyGhlWebhookRequest(req: Request): { ok: boolean; reason?: s
   const legacySignature = req.headers['x-wh-signature']?.toString();
 
   if (ghlSignature && ghlSignature !== 'N/A') {
-    try {
-      const ok = crypto.verify(null, payload, GHL_PUBLIC_KEY, Buffer.from(ghlSignature, 'base64'));
-      return { ok, reason: ok ? undefined : 'GHL signature verification failed', algorithm: 'ed25519' };
-    } catch (err: any) {
-      return { ok: false, reason: err.message, algorithm: 'ed25519' };
+    const signature = Buffer.from(ghlSignature, 'base64');
+    for (const publicKey of GHL_PUBLIC_KEYS) {
+      try {
+        if (crypto.verify(null, payload, publicKey, signature)) {
+          return { ok: true, algorithm: 'ed25519' };
+        }
+      } catch {
+        // One unusable key must not prevent verification with the other key.
+      }
     }
+    return { ok: false, reason: 'GHL signature verification failed', algorithm: 'ed25519' };
   }
 
   if (legacySignature && legacySignature !== 'N/A') {
