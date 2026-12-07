@@ -40,8 +40,10 @@ service API during recovery. No schema replay, permission changes, or migrations
 
 ## Verification and limits
 
-229 suites / 2,112 tests passed with local loopback enabled. The initial restricted
-run failed HTTP tests with EACCES; it was not a product failure. Later targeted
+The clean release candidate passed 228 suites / 2,106 tests and TypeScript checks.
+The working checkout also passed 229 suites / 2,112 tests before final additions;
+it contains a separate unfinished alert test suite excluded from this release.
+The initial restricted run failed HTTP tests with EACCES; it was not a product failure. Targeted
 tests include representative provider XML with sale plus settlement actions,
 approved/declined outcomes, absent subscription fields, optional/pinned processor
 IDs, invalid signatures, duplicate/race handling, tenant separation and alert
